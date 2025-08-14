@@ -1,103 +1,275 @@
-import Image from "next/image";
+/* eslint-disable @typescript-eslint/no-explicit-any */
+"use client";
+import { Connection, VersionedTransaction } from "@solana/web3.js";
+import axios from "axios";
+import { useWallet } from "@solana/wallet-adapter-react";
+import { MAINNET_TOKENS, Token } from "../app/utils";
+import { useRef, useState, useEffect } from "react";
+import ViewOptions from "./components/Viewoptions";
+
+type LastChanged = "sell" | "buy";
 
 export default function Home() {
-  return (
-    <div className="font-sans grid grid-rows-[20px_1fr_20px] items-center justify-items-center min-h-screen p-8 pb-20 gap-16 sm:p-20">
-      <main className="flex flex-col gap-[32px] row-start-2 items-center sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={180}
-          height={38}
-          priority
-        />
-        <ol className="font-mono list-inside list-decimal text-sm/6 text-center sm:text-left">
-          <li className="mb-2 tracking-[-.01em]">
-            Get started by editing{" "}
-            <code className="bg-black/[.05] dark:bg-white/[.06] font-mono font-semibold px-1 py-0.5 rounded">
-              src/app/page.tsx
-            </code>
-            .
-          </li>
-          <li className="tracking-[-.01em]">
-            Save and see your changes instantly.
-          </li>
-        </ol>
+  const [selectedSellToken, setSelectedSellToken] = useState<Token>(
+    MAINNET_TOKENS[0]
+  );
+  const [sellValue, setSellValue] = useState<number>(1);
+  const [selectedBuyToken, setSelectedBuyToken] = useState<Token>(
+    MAINNET_TOKENS[1]
+  );
+  const [buyValue, setBuyValue] = useState<number>(0);
+  const [quote, setQuote] = useState<any>(null);
+  const [loadingQuote, setLoadingQuote] = useState<boolean>(false);
+  const [error, setError] = useState<string[]>([]);
+  const [loadingTx, setLoadingTx] = useState<boolean>(false);
+  const connection = new Connection(
+    "https://solana-mainnet.g.alchemy.com/v2/HCigd_iLz5HmXTLByQ4A5m7mvDbP44WA"
+  );
+  const wallet = useWallet();
+  const lastChangedRef = useRef<LastChanged>("sell");
 
-        <div className="flex gap-4 items-center flex-col sm:flex-row">
-          <a
-            className="rounded-full border border-solid border-transparent transition-colors flex items-center justify-center bg-foreground text-background gap-2 hover:bg-[#383838] dark:hover:bg-[#ccc] font-medium text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5 sm:w-auto"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={20}
-              height={20}
-            />
-            Deploy now
-          </a>
-          <a
-            className="rounded-full border border-solid border-black/[.08] dark:border-white/[.145] transition-colors flex items-center justify-center hover:bg-[#f2f2f2] dark:hover:bg-[#1a1a1a] hover:border-transparent font-medium text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5 w-full sm:w-auto md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Read our docs
-          </a>
+  // Helper: Fetch quote from Jupiter based on side & value
+  const fetchQuote = async (
+    whichChanged: LastChanged,
+    sellAmount: number,
+    buyAmount: number
+  ) => {
+    setLoadingQuote(true);
+    setError([]);
+    try {
+      let params;
+      if (whichChanged === "sell") {
+        const amount = Math.floor(
+          sellAmount * Math.pow(10, selectedSellToken.decimals)
+        );
+        if (amount <= 0) throw new Error("Enter an amount greater than 0");
+        params = {
+          inputMint: selectedSellToken.address,
+          outputMint: selectedBuyToken.address,
+          amount: amount,
+          slippageBps: 50,
+        };
+      } else {
+        // If setting by buy (output) value, use swapMode=ExactOut
+        const amount = Math.floor(
+          buyAmount * Math.pow(10, selectedBuyToken.decimals)
+        );
+        if (amount <= 0) throw new Error("Enter an amount greater than 0");
+        params = {
+          inputMint: selectedSellToken.address,
+          outputMint: selectedBuyToken.address,
+          amount: amount,
+          slippageBps: 50,
+          swapMode: "ExactOut",
+        };
+      }
+      const result = await axios.get("https://quote-api.jup.ag/v6/quote", {
+        params,
+      });
+      setQuote(result.data);
+
+      // Update the counterpart amount field based on which side changed
+      if (whichChanged === "sell") {
+        setBuyValue(
+          result.data.outAmount
+            ? parseFloat(
+                (
+                  +result.data.outAmount /
+                  Math.pow(10, selectedBuyToken.decimals)
+                ).toFixed(6)
+              )
+            : 0
+        );
+      } else {
+        setSellValue(
+          result.data.inAmount
+            ? parseFloat(
+                (
+                  +result.data.inAmount /
+                  Math.pow(10, selectedSellToken.decimals)
+                ).toFixed(6)
+              )
+            : 0
+        );
+      }
+    } catch (err: any) {
+      setQuote(null);
+      setError([err?.message || "Failed to fetch quote."]);
+    }
+    setLoadingQuote(false);
+  };
+
+  // Handlers for input changes
+  const handleSellValueChange = (value: number) => {
+    lastChangedRef.current = "sell";
+    setSellValue(value);
+    if (
+      selectedSellToken &&
+      selectedBuyToken &&
+      value > 0 &&
+      selectedSellToken.address !== selectedBuyToken.address
+    ) {
+      fetchQuote("sell", value, buyValue);
+    } else {
+      setBuyValue(0);
+      setQuote(null);
+    }
+  };
+
+  const handleBuyValueChange = (value: number) => {
+    lastChangedRef.current = "buy";
+    setBuyValue(value);
+    if (
+      selectedSellToken &&
+      selectedBuyToken &&
+      value > 0 &&
+      selectedSellToken.address !== selectedBuyToken.address
+    ) {
+      fetchQuote("buy", sellValue, value);
+    } else {
+      setQuote(null);
+    }
+  };
+
+  // Whenever tokens change, re-fetch current quote if input is valid
+  useEffect(() => {
+    if (
+      selectedSellToken &&
+      selectedBuyToken &&
+      selectedSellToken.address !== selectedBuyToken.address &&
+      (sellValue > 0 || buyValue > 0)
+    ) {
+      fetchQuote(lastChangedRef.current, sellValue, buyValue);
+    } else {
+      setQuote(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedSellToken, selectedBuyToken]);
+
+  const swap = async () => {
+    setError([]);
+    setLoadingTx(true);
+    try {
+      if (!wallet || !wallet.publicKey) throw new Error("Wallet not connected");
+      if (!quote) throw new Error("No quote available");
+      // Use the fetched quote, NOT hardcoded amounts
+      const response = await axios.post(
+        "https://quote-api.jup.ag/v6/swap",
+        {
+          quoteResponse: quote,
+          userPublicKey: wallet.publicKey.toString(),
+          wrapAndUnwrapSol: true,
+        },
+        {
+          headers: {
+            "Content-Type": "application/json",
+          },
+        }
+      );
+      const { swapTransaction } = response.data;
+      if (!swapTransaction) throw new Error("Swap transaction missing");
+
+      const swapTransactionBuf = Buffer.from(swapTransaction, "base64");
+      const transaction = VersionedTransaction.deserialize(swapTransactionBuf);
+
+      if (!wallet.signTransaction)
+        throw new Error("Wallet does not support signTransaction");
+
+      const signedTx = await wallet.signTransaction(transaction);
+      const rawTransaction = signedTx.serialize();
+      const txid = await connection.sendRawTransaction(rawTransaction, {
+        skipPreflight: true,
+        maxRetries: 2,
+      });
+
+      setError([`Success! Tx: https://solscan.io/tx/${txid}`]);
+    } catch (err: any) {
+      setError([err?.message || "Swap failed"]);
+    }
+    setLoadingTx(false);
+  };
+
+  // Button is only enabled if non-failed quote exists and not loading, tokens are not the same, wallet is present
+  const isPlaceOrderEnabled =
+    !!quote &&
+    !loadingQuote &&
+    !loadingTx &&
+    selectedSellToken.address !== selectedBuyToken.address &&
+    sellValue > 0 &&
+    wallet?.publicKey;
+
+  return (
+    <div className="mx-auto text-center p-8 text-orange-300 font-sans mb-12 border-2 border-amber-900 w-full max-w-lg rounded-2xl shadow-lg">
+      <ViewOptions
+        selectedToken={selectedSellToken}
+        sellValue={sellValue}
+        setSelectedToken={setSelectedSellToken}
+        setsellValue={handleSellValueChange}
+      />
+      <ViewOptions
+        sell={false}
+        selectedToken={selectedBuyToken}
+        sellValue={buyValue}
+        setSelectedToken={setSelectedBuyToken}
+        setsellValue={handleBuyValueChange}
+      />
+      {loadingQuote && (
+        <div className="text-amber-400 mt-2">Fetching price...</div>
+      )}
+      {quote && (
+        <div className="mt-3 text-green-500 text-sm">
+          <div>
+            Rate: 1 {selectedSellToken.symbol} ≈{" "}
+            {quote.otherAmountThreshold
+              ? (quote.outAmount / quote.inAmount).toFixed(6)
+              : (quote.outAmount / quote.inAmount).toFixed(6)}{" "}
+            {selectedBuyToken.symbol}
+          </div>
+          <div>
+            Est. Received:{" "}
+            {quote.outAmount
+              ? (
+                  quote.outAmount / Math.pow(10, selectedBuyToken.decimals)
+                ).toFixed(6)
+              : 0}{" "}
+            {selectedBuyToken.symbol}
+          </div>
+          <div>
+            Route:{" "}
+            {quote && quote.routes && quote.routes.length > 0
+              ? quote.routes[0].marketInfos
+                  .map((r: any) => r.amm.label || r.marketMeta.amm || "AMM")
+                  .join(" → ")
+              : "Direct"}
+          </div>
         </div>
-      </main>
-      <footer className="row-start-3 flex gap-[24px] flex-wrap items-center justify-center">
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/file.svg"
-            alt="File icon"
-            width={16}
-            height={16}
-          />
-          Learn
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/window.svg"
-            alt="Window icon"
-            width={16}
-            height={16}
-          />
-          Examples
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/globe.svg"
-            alt="Globe icon"
-            width={16}
-            height={16}
-          />
-          Go to nextjs.org →
-        </a>
-      </footer>
+      )}
+      {error.length > 0 && (
+        <div className="text-red-400 mt-2">
+          {error.map((err, idx) =>
+            err.startsWith("Success! Tx:") ? (
+              <div key={idx} className="text-green-500 underline">
+                <a
+                  href={err.replace("Success! Tx: ", "")}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  {err}
+                </a>
+              </div>
+            ) : (
+              <div key={idx}>{err}</div>
+            )
+          )}
+        </div>
+      )}
+      <button
+        className="border-2 rounded-xl mt-6 text-2xl font-bold border-orange-700 px-8 py-2 my-4 disabled:opacity-50"
+        disabled={!isPlaceOrderEnabled}
+        onClick={swap}
+      >
+        {loadingTx ? "Processing..." : "Place Order"}
+      </button>
     </div>
   );
 }

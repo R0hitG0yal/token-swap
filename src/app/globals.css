@@ -24,3 +24,14 @@ body {
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
+
+/* Custom styles to shrink Solana wallet adapter buttons */
+.wallet-adapter-button,
+.wallet-adapter-button:not([disabled]):hover,
+.wallet-adapter-button:not([disabled]):focus {
+  min-height: 2rem !important;
+  height: 2rem !important;
+  font-size: 0.875rem !important;
+  padding: 0.375rem 1rem !important;
+  border-radius: 0.375rem !important;
+}
